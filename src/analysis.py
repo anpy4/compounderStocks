@@ -8,8 +8,41 @@ from src.metrics.fcf import FCFMarginCalculator
 from src.metrics.revenue_growth import RevenueGrowthCalculator
 from src.metrics.eps_growth import EpsGrowthCalculator
 from src.metrics.debt_to_equity import DebtToEquityCalculator
+from src.metrics.fcf_yield import FCFYieldCalculator
+from src.metrics.metrics import finite_number
+from src.scoring import score_universe, sort_by_score
 from src.thresholds import SCHWELLENWERTE
 
+
+# Yahoo "info" fields stored per company (key in results -> key in info).
+STAMMDATEN_FELDER = {
+    'name': 'longName',
+    'quoteType': 'quoteType',
+    'sector': 'sector',
+    'industry': 'industry',
+    'country': 'country',
+    'currency': 'currency',
+    'financialCurrency': 'financialCurrency',
+    'marketCap': 'marketCap',
+}
+
+PROZENT_KENNZAHLEN = ['ROE', 'ROIC', 'FCF_Margin', 'Revenue_Growth', 'EPS_Growth', 'FCF_Yield']
+
+
+def _extract_stammdaten(ticker) -> Dict[str, Any]:
+    """Classification and market data; a failed info endpoint yields empty fields."""
+    try:
+        info = ticker.info or {}
+    except Exception:
+        info = {}
+    stammdaten = {}
+    for key, info_key in STAMMDATEN_FELDER.items():
+        value = info.get(info_key)
+        if key == 'marketCap':
+            stammdaten[key] = finite_number(value)
+        else:
+            stammdaten[key] = value if isinstance(value, str) and value.strip() else None
+    return stammdaten
 
 
 def _normalize_for_ranking(kennzahl: str, wert: Optional[float]) -> float:
@@ -35,6 +68,7 @@ def _normalize_for_ranking(kennzahl: str, wert: Optional[float]) -> float:
         'FCF_Margin': 0.50,  # 50% FCF-Margin ist sehr hoch
         'Revenue_Growth': 0.50,  # 50% Revenue-Growth ist extrem
         'EPS_Growth': 0.50,
+        'FCF_Yield': 0.10,  # 10% FCF-Rendite = P/FCF 10
     }
 
     max_val = max_values.get(kennzahl, 1.0)
@@ -71,18 +105,22 @@ def _calculate_average_performance(results: Dict[str, Any]) -> float:
         return 0.0
 
 
-def _analyze_compounder(ticker) -> Dict[str, Any]:
+def _analyze_compounder(ticker, fx_rate=None) -> Dict[str, Any]:
     """
     Führt eine umfassende Compounder-Analyse durch
 
     Args:
         ticker: yfinance.Ticker Objekt (oder Mock)
+        fx_rate: optional (Quelle, Ziel) -> Kurs; Standard: Yahoo-Wechselkurse
 
     Returns:
-        Dict mit allen Kennzahlen und Gesamtbewertung
+        Dict mit Stammdaten, allen Kennzahlen und Gesamtbewertung.
+        Der Rank-Score ist relativ zum Universum und wird erst in
+        analyze_batch (score_universe) gesetzt.
     """
     results = {
         'symbol': getattr(ticker, 'ticker', 'Unknown'),
+        'stammdaten': _extract_stammdaten(ticker),
         'kennzahlen': {},
         'erfuellt_kriterien': {},
         'gesamtbewertung': {}
@@ -95,6 +133,7 @@ def _analyze_compounder(ticker) -> Dict[str, Any]:
     revenue_growth_value, revenue_growth_bewertung = RevenueGrowthCalculator().calculate(ticker)
     eps_growth_value, eps_growth_bewertung = EpsGrowthCalculator().calculate(ticker)
     debt_equity_value, debt_equity_bewertung = DebtToEquityCalculator().calculate(ticker)
+    fcf_yield_value, fcf_yield_bewertung = FCFYieldCalculator(fx_rate).calculate(ticker)
 
     # Ergebnisse sammeln
     results['kennzahlen'] = {
@@ -103,7 +142,8 @@ def _analyze_compounder(ticker) -> Dict[str, Any]:
         'FCF_Margin': {'wert': fcf_margin_value, 'bewertung': fcf_margin_bewertung},
         'Revenue_Growth': {'wert': revenue_growth_value, 'bewertung': revenue_growth_bewertung},
         'EPS_Growth': {'wert': eps_growth_value, 'bewertung': eps_growth_bewertung},
-        'Debt_to_Equity': {'wert': debt_equity_value, 'bewertung': debt_equity_bewertung}
+        'Debt_to_Equity': {'wert': debt_equity_value, 'bewertung': debt_equity_bewertung},
+        'FCF_Yield': {'wert': fcf_yield_value, 'bewertung': fcf_yield_bewertung},
     }
 
     # Prüfe welche Kriterien erfüllt sind (MIT ERHÖHTEN SCHWELLENWERTEN!)
@@ -114,14 +154,15 @@ def _analyze_compounder(ticker) -> Dict[str, Any]:
         'Revenue_Growth_min': revenue_growth_value is not None and revenue_growth_value >= SCHWELLENWERTE[
             'Umsatzwachstum_min'],
         'EPS_Growth_min': eps_growth_value is not None and eps_growth_value >= SCHWELLENWERTE['EPS_Wachstum_min'],
-        'Debt_Equity_ok': debt_equity_value is not None and debt_equity_value <= SCHWELLENWERTE['Debt_Equity_max']
+        'Debt_Equity_ok': debt_equity_value is not None and debt_equity_value <= SCHWELLENWERTE['Debt_Equity_max'],
+        'FCF_Yield_min': fcf_yield_value is not None and fcf_yield_value >= SCHWELLENWERTE['FCF_Yield_min'],
     }
 
     # Gesamtbewertung
     erfuellte_kriterien = sum(results['erfuellt_kriterien'].values())
     gesamtkriterien = len(results['erfuellt_kriterien'])
 
-    # Berechne durchschnittliche Performance für Ranking
+    # Absolute Performance der erfüllten Kriterien (informativ, nicht fürs Ranking)
     avg_performance = _calculate_average_performance(results)
 
     results['gesamtbewertung'] = {
@@ -129,8 +170,8 @@ def _analyze_compounder(ticker) -> Dict[str, Any]:
         'gesamtkriterien': gesamtkriterien,
         'erfolgsquote': erfuellte_kriterien / gesamtkriterien if gesamtkriterien > 0 else 0,
         'compounder_qualitaet': _get_compounder_qualitaet(erfuellte_kriterien, gesamtkriterien),
-        'durchschnittliche_performance': avg_performance,  # NEU!
-        'rank_score': _calculate_rank_score(erfuellte_kriterien, avg_performance)  # NEU!
+        'durchschnittliche_performance': avg_performance,
+        'rank_score': None,  # universumsrelativ, siehe src.scoring.score_universe
     }
 
     return results
@@ -150,23 +191,13 @@ def _get_compounder_qualitaet(erfuellt: int, gesamt: int) -> str:
         return "Schwacher Compounder"
 
 
-def _calculate_rank_score(erfuellte: int, avg_performance: float) -> float:
-    """
-    Berechnet einen einfachen Rank-Score für Sortierung.
-
-    Gewichtung:
-    - 70% auf Kriterien-Erfüllung (6/6 = max)
-    - 30% auf durchschnittliche Performance
-    """
-    criteria_score = (erfuellte / 6.0) * 0.70
-    performance_score = avg_performance * 0.30
-
-    return criteria_score + performance_score
-
-
 def _print_analysis_results(results: Dict[str, Any]) -> None:
     """Druckt die Analyseergebnisse in formatierter Form"""
     print(f"=== COMPOUNDER-ANALYSE FÜR {results['symbol']} ===")
+    stammdaten = results.get('stammdaten') or {}
+    if stammdaten:
+        print(f"  {stammdaten.get('name') or ''} | {stammdaten.get('sector') or 'Sektor ?'}"
+              f" / {stammdaten.get('industry') or 'Industrie ?'}")
     print()
 
     print("KENNZAHLEN:")
@@ -174,7 +205,7 @@ def _print_analysis_results(results: Dict[str, Any]) -> None:
         wert = data['wert']
         bewertung = data['bewertung']
         if wert is not None:
-            if kennzahl in ['ROE', 'ROIC', 'FCF_Margin', 'Revenue_Growth', 'EPS_Growth']:
+            if kennzahl in PROZENT_KENNZAHLEN:
                 print(f"  {kennzahl}: {wert:.2%} ({bewertung})")
             else:
                 print(f"  {kennzahl}: {wert:.2f} ({bewertung})")
@@ -193,7 +224,10 @@ def _print_analysis_results(results: Dict[str, Any]) -> None:
     print(f"  Erfüllte Kriterien: {gb['erfuellte_kriterien']} von {gb['gesamtkriterien']}")
     print(f"  Erfolgsquote: {gb['erfolgsquote']:.1%}")
     print(f"  Durchschnittliche Performance: {gb['durchschnittliche_performance']:.2%}")
-    print(f"  Rank-Score: {gb['rank_score']:.3f}")
+    if gb.get('rank_score') is not None:
+        print(f"  Rank-Score (Perzentil): {gb['rank_score']:.3f}")
+    else:
+        print("  Rank-Score: nur im Batch (relativ zum Universum)")
     print(f"  Qualität: {gb['compounder_qualitaet']}")
     print()
 
@@ -214,7 +248,8 @@ def _analyze_one(ticker_symbol: str, print_results: bool = True):
 
 def analyze_batch(ticker_symbols: Dict[str, str]):
     """
-    Analysiert Batch von Aktien mit NEUEM Ranking-System
+    Analysiert Batch von Aktien und rankt sie relativ zum Universum:
+    Ausschlüsse markieren, Perzentil-Score berechnen, Mindestkriterien prüfen.
     """
     results = {}
 
@@ -222,43 +257,7 @@ def analyze_batch(ticker_symbols: Dict[str, str]):
         print(f"Analysiere {name}...")
         results[name] = _analyze_one(symbol, print_results=False)
 
-    # NEUES RANKING: Erst nach Kriterien, dann nach Performance innerhalb Kategorie
-    sorted_results = _sort_results_by_criteria_and_performance(results)
-
-    return sorted_results
-
-
-def _sort_results_by_criteria_and_performance(results: Dict) -> Dict:
-    """
-    Sortiert Results hierarchisch:
-    1. Nach erfüllte_kriterien (6/6 > 5/6 > 4/6 > ...)
-    2. Innerhalb Kategorie: Nach durchschnittlicher Performance
-
-    NEUER ANSATZ: Bessere Differenzierung ohne Composite Score
-    """
-    # Gruppiere nach Kriterien
-    grouped = {}
-    for name, data in results.items():
-        criteria_count = data['gesamtbewertung']['erfuellte_kriterien']
-        if criteria_count not in grouped:
-            grouped[criteria_count] = []
-        grouped[criteria_count].append((name, data))
-
-    # Sortiere jede Gruppe nach Performance
-    sorted_results = {}
-    for criteria_count in sorted(grouped.keys(), reverse=True):
-        group = grouped[criteria_count]
-        # Sortiere nach Performance (descending)
-        sorted_group = sorted(
-            group,
-            key=lambda x: x[1]['gesamtbewertung']['durchschnittliche_performance'],
-            reverse=True
-        )
-
-        for name, data in sorted_group:
-            sorted_results[name] = data
-
-    return sorted_results
+    return sort_by_score(score_universe(results))
 
 
 if __name__ == "__main__":

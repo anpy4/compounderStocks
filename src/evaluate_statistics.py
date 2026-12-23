@@ -6,11 +6,44 @@ Erstellt alle Visualisierungen und Reports automatisch
 """
 
 import json
+import re
 import pandas as pd
 import numpy as np
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 from pathlib import Path
 from datetime import datetime
+
+
+KENNZAHLEN = ['ROE', 'ROIC', 'FCF_Margin', 'Revenue_Growth', 'EPS_Growth', 'Debt_to_Equity', 'FCF_Yield']
+
+
+def _pct(value) -> str:
+    return "    n/a" if value is None or pd.isna(value) else f"{value:7.2%}"
+
+
+def _num(value) -> str:
+    return "   n/a" if value is None or pd.isna(value) else f"{value:6.2f}"
+
+
+def find_latest_results_file() -> Path:
+    """Findet die neueste Datei im Schema results_YYYYMMDD_HHMMSS.json."""
+    results_dir = Path(__file__).resolve().parents[1] / "compounder_analysis"
+    filename_pattern = re.compile(r"^results_(\d{8}_\d{6})\.json$")
+    matching_files = []
+
+    for path in results_dir.glob("results_*.json"):
+        match = filename_pattern.fullmatch(path.name)
+        if match:
+            timestamp = datetime.strptime(match.group(1), "%Y%m%d_%H%M%S")
+            matching_files.append((timestamp, path))
+
+    if not matching_files:
+        raise FileNotFoundError(
+            f"Keine Ergebnisdatei im Format results_YYYYMMDD_HHMMSS.json "
+            f"gefunden in: {results_dir}"
+        )
+
+    return max(matching_files, key=lambda item: item[0])[1]
 
 
 class CompoundAnalyzer:
@@ -25,7 +58,9 @@ class CompoundAnalyzer:
         """
         self.json_path = json_path
         self.data = self._load_json()
+        self.criteria_names: List[str] = []
         self.df = self._convert_to_dataframe()
+        self.n_kriterien = int(self.df['Gesamtkriterien'].max()) if len(self.df) else 0
 
     def _load_json(self) -> Dict:
         """Laden der JSON-Datei"""
@@ -37,27 +72,40 @@ class CompoundAnalyzer:
 
     def _convert_to_dataframe(self) -> pd.DataFrame:
         """
-        Konvertiert JSON direkt zu DataFrame
-        Keine externe Vorverarbeitung nötig
+        Konvertiert JSON direkt zu DataFrame.
+        Ältere Ergebnisdateien (ohne Stammdaten, FCF-Rendite, Qualifikation)
+        werden weiterhin unterstützt.
         """
         rows = []
 
         for company_name, results in self.data.items():
             try:
+                kennzahlen = results['kennzahlen']
+                gb = results['gesamtbewertung']
+                stammdaten = results.get('stammdaten') or {}
+                kriterien = results.get('erfuellt_kriterien', {})
+                for kriterium in kriterien:
+                    if kriterium not in self.criteria_names:
+                        self.criteria_names.append(kriterium)
+                legacy = 'qualifiziert' not in gb
                 row = {
                     'Company': company_name,
                     'Symbol': results.get('symbol', 'N/A'),
-                    'ROE': results['kennzahlen']['ROE']['wert'],
-                    'ROIC': results['kennzahlen']['ROIC']['wert'],
-                    'FCF_Margin': results['kennzahlen']['FCF_Margin']['wert'],
-                    'Revenue_Growth': results['kennzahlen']['Revenue_Growth']['wert'],
-                    'EPS_Growth': results['kennzahlen']['EPS_Growth']['wert'],
-                    'Debt_to_Equity': results['kennzahlen']['Debt_to_Equity']['wert'],
-                    'Erfuellte_Kriterien': results['gesamtbewertung']['erfuellte_kriterien'],
-                    'Erfolgsquote': results['gesamtbewertung']['erfolgsquote'],
-                    'Durchschn_Performance': results['gesamtbewertung']['durchschnittliche_performance'],
-                    'Rank_Score': results['gesamtbewertung']['rank_score'],
-                    'Quality': results['gesamtbewertung']['compounder_qualitaet']
+                    'Sektor': stammdaten.get('sector'),
+                    'Industrie': stammdaten.get('industry'),
+                    **{k: kennzahlen.get(k, {}).get('wert') for k in KENNZAHLEN},
+                    'Erfuellte_Kriterien': gb['erfuellte_kriterien'],
+                    'Gesamtkriterien': gb.get('gesamtkriterien', len(kriterien)),
+                    'Erfolgsquote': gb['erfolgsquote'],
+                    'Durchschn_Performance': gb['durchschnittliche_performance'],
+                    'Rank_Score': gb.get('rank_score') or 0.0,
+                    'Quality': gb['compounder_qualitaet'],
+                    'Ausschluss': results.get('ausschluss'),
+                    # Alte Dateien kennen keine Mindestkriterien -> alle als Kandidaten behandeln
+                    'Qualifiziert': True if legacy else bool(gb.get('qualifiziert')),
+                    'Qualifikation': gb.get('qualifikation'),
+                    'Rang': gb.get('rang'),
+                    **{f"K_{k}": bool(v) for k, v in kriterien.items()},
                 }
                 rows.append(row)
             except KeyError as e:
@@ -68,6 +116,11 @@ class CompoundAnalyzer:
         print(f"✓ DataFrame erstellt: {len(df)} Reihen")
         return df
 
+    @property
+    def candidates(self) -> pd.DataFrame:
+        """Qualifizierte, nicht ausgeschlossene Unternehmen."""
+        return self.df[self.df['Qualifiziert'] & self.df['Ausschluss'].isna()]
+
     def print_statistics(self) -> None:
         """Druckt Gesamt-Statistiken"""
         print("\n" + "=" * 100)
@@ -75,43 +128,46 @@ class CompoundAnalyzer:
         print("=" * 100 + "\n")
 
         print(f"Gesamtzahl der Analysen: {len(self.df)}")
-        print(f"\nVerteilung nach Kriterien erfüllt:")
+        print(f"Ausgeschlossen (Fonds, Banken, Versicherer, Rohstoffe, ...): {self.df['Ausschluss'].notna().sum()}")
+        print(f"Qualifizierte Kandidaten: {len(self.candidates)}")
+        print(f"\nVerteilung nach Kriterien erfüllt (von {self.n_kriterien}):")
         print(self.df['Erfuellte_Kriterien'].value_counts().sort_index(ascending=False))
         print(f"\nVerteilung nach Qualität:")
         print(self.df['Quality'].value_counts().sort_index(ascending=False))
+        if self.df['Ausschluss'].notna().any():
+            print(f"\nAusschlussgründe:")
+            print(self.df['Ausschluss'].value_counts())
 
     def print_top_candidates(self, top_n: int = 10) -> None:
-        """Druckt Top-N Kandidaten nach Rank_Score"""
+        """Druckt Top-N qualifizierte Kandidaten nach Rank_Score"""
         print("\n" + "=" * 100)
-        print(f"2. TOP {top_n} KANDIDATEN - NACH RANK_SCORE")
+        print(f"2. TOP {top_n} QUALIFIZIERTE KANDIDATEN - NACH RANK_SCORE")
         print("=" * 100 + "\n")
 
-        top = self.df.nlargest(top_n, 'Rank_Score')[
-            ['Company', 'Symbol', 'Erfuellte_Kriterien', 'Rank_Score',
-             'Durchschn_Performance', 'Quality']
-        ]
+        top = self.candidates.nlargest(top_n, 'Rank_Score')
 
         for idx, (i, row) in enumerate(top.iterrows(), 1):
-            criteria_status = "✅" if row['Erfuellte_Kriterien'] >= 4 else "⚠️" if row[
-                                                                                      'Erfuellte_Kriterien'] >= 3 else "❌"
-            print(f"{idx:2d}. {criteria_status} {row['Company'][:40]:40s} ({row['Symbol']:10s}) | "
-                  f"Kriterien: {row['Erfuellte_Kriterien']}/6 | Score: {row['Rank_Score']:.3f} | "
-                  f"{row['Quality']}")
+            print(f"{idx:2d}. {row['Company'][:36]:36s} ({row['Symbol']:10s}) | "
+                  f"Kriterien: {row['Erfuellte_Kriterien']}/{row['Gesamtkriterien']} | "
+                  f"Score: {row['Rank_Score']:.3f} | FCF-Rendite: {_pct(row['FCF_Yield'])} | "
+                  f"{row['Sektor'] or '-'} / {row['Industrie'] or '-'}")
 
     def print_grouped_by_criteria(self) -> None:
         """Druckt Kandidaten gruppiert nach erfüllten Kriterien"""
         print("\n" + "=" * 100)
-        print("3. KANDIDATEN NACH KRITERIEN-GRUPPEN")
+        print("3. KANDIDATEN NACH KRITERIEN-GRUPPEN (ohne Ausgeschlossene)")
         print("=" * 100)
 
-        for criteria_count in sorted(self.df['Erfuellte_Kriterien'].unique(), reverse=True):
-            group = self.df[self.df['Erfuellte_Kriterien'] == criteria_count].sort_values(
+        eligible = self.df[self.df['Ausschluss'].isna()]
+        for criteria_count in sorted(eligible['Erfuellte_Kriterien'].unique(), reverse=True):
+            group = eligible[eligible['Erfuellte_Kriterien'] == criteria_count].sort_values(
                 'Rank_Score', ascending=False
             )
 
-            emoji = {6: "🟢", 5: "🟡", 4: "🟠", 3: "🟠", 2: "🔴", 1: "🔴", 0: "⚫"}
+            missing = self.n_kriterien - criteria_count
+            emoji = "🟢" if missing == 0 else "🟡" if missing == 1 else "🟠" if missing <= 3 else "🔴"
             print(
-                f"\n{emoji.get(criteria_count, '⚪')} {criteria_count}/6 Kriterien erfüllt ({len(group)} Unternehmen):")
+                f"\n{emoji} {criteria_count}/{self.n_kriterien} Kriterien erfüllt ({len(group)} Unternehmen):")
 
             for idx, (i, row) in enumerate(group.iterrows(), 1):
                 if idx <= 5:  # Zeige Top 5 pro Gruppe
@@ -124,83 +180,53 @@ class CompoundAnalyzer:
     def print_detailed_top5(self) -> None:
         """Druckt detaillierte Kennzahlen für Top 5"""
         print("\n" + "=" * 100)
-        print("4. DETAILLIERTE KENNZAHLEN - TOP 5 INVESTITIONEN")
+        print("4. DETAILLIERTE KENNZAHLEN - TOP 5 KANDIDATEN")
         print("=" * 100)
 
-        top_5 = self.df.nlargest(5, 'Rank_Score')
+        top_5 = self.candidates.nlargest(5, 'Rank_Score')
 
         for idx, (i, row) in enumerate(top_5.iterrows(), 1):
-            status = "✅ KAUFEN" if row['Erfuellte_Kriterien'] >= 4 else "⚠️ PRÜFEN"
-            print(f"\n{idx}. {row['Company']} ({row['Symbol']}) - {status}")
+            print(f"\n{idx}. {row['Company']} ({row['Symbol']}) - {row['Sektor'] or '-'} / {row['Industrie'] or '-'}")
             print(
                 f"   Rank-Score: {row['Rank_Score']:.3f} | Durchschn. Performance: {row['Durchschn_Performance']:.2%}")
-            print(f"   Erfüllte Kriterien: {row['Erfuellte_Kriterien']}/6 | Qualität: {row['Quality']}")
-            print(f"   ├─ ROE: {row['ROE']:7.2%} | ROIC: {row['ROIC']:7.2%} | FCF-Marge: {row['FCF_Margin']:7.2%}")
-            print(f"   ├─ Revenue-Growth: {row['Revenue_Growth']:7.2%} | EPS-Growth: {row['EPS_Growth']:7.2%}")
-            print(f"   └─ Debt/Equity: {row['Debt_to_Equity']:7.2f}")
+            print(f"   Erfüllte Kriterien: {row['Erfuellte_Kriterien']}/{row['Gesamtkriterien']} | Qualität: {row['Quality']}")
+            print(f"   ├─ ROE: {_pct(row['ROE'])} | ROIC: {_pct(row['ROIC'])} | FCF-Marge: {_pct(row['FCF_Margin'])}")
+            print(f"   ├─ Umsatzwachstum: {_pct(row['Revenue_Growth'])} | EPS-Wachstum: {_pct(row['EPS_Growth'])}")
+            print(f"   └─ Debt/Equity: {_num(row['Debt_to_Equity'])} | FCF-Rendite: {_pct(row['FCF_Yield'])}")
 
     def print_problem_analysis(self) -> None:
         """Druckt Analyse der häufigsten Probleme"""
         print("\n" + "=" * 100)
-        print("5. HÄUFIGSTE PROBLEME (Kriterien NICHT erfüllt)")
+        print("5. HÄUFIGSTE PROBLEME (Kriterien NICHT erfüllt, ohne Ausgeschlossene)")
         print("=" * 100 + "\n")
 
-        criteria_analysis = [
-            ('ROE (Min 15%)', self.df['ROE'] < 0.15),
-            ('ROIC (Min 16%)', self.df['ROIC'] < 0.16),
-            ('FCF-Margin (Min 10%)', self.df['FCF_Margin'] < 0.10),
-            ('Revenue-Growth (Min 8%)', self.df['Revenue_Growth'] < 0.08),
-            ('EPS-Growth (Min 10%)', self.df['EPS_Growth'] < 0.10),
-            ('Debt/Equity (Max 0.8)', self.df['Debt_to_Equity'] > 0.8),
+        eligible = self.df[self.df['Ausschluss'].isna()]
+        if eligible.empty:
+            print("  (Keine Unternehmen im Universum)")
+            return
+        problems = [
+            (kriterium, int((~eligible[f"K_{kriterium}"].fillna(False).astype(bool)).sum()))
+            for kriterium in self.criteria_names
         ]
+        for criterion, count in sorted(problems, key=lambda x: x[1], reverse=True):
+            pct = count / len(eligible) * 100
+            print(f"  ❌ {criterion:30s}: {count:3d}/{len(eligible)} ({pct:5.1f}%) nicht erfüllt")
 
-        problems = [(name, mask.sum()) for name, mask in criteria_analysis]
-        problems_sorted = sorted(problems, key=lambda x: x[1], reverse=True)
-
-        for criterion, count in problems_sorted:
-            pct = count / len(self.df) * 100
-            print(f"  ❌ {criterion:30s}: {count:2d}/{len(self.df)} ({pct:5.1f}%) nicht erfüllt")
-
-    def print_recommendations(self) -> None:
-        """Druckt Investitions-Empfehlungen"""
+    def print_recommendations(self, top_n: int = 25) -> None:
+        """Druckt Sektor-/Industrieverteilung der besten Kandidaten"""
         print("\n" + "=" * 100)
-        print("6. EMPFEHLUNGEN")
+        print(f"6. KONZENTRATION DER TOP {top_n} KANDIDATEN")
         print("=" * 100 + "\n")
 
-        # Kategorisierung
-        buy = self.df[self.df['Erfuellte_Kriterien'] >= 4].nlargest(5, 'Rank_Score')
-        consider = self.df[(self.df['Erfuellte_Kriterien'] == 3)].nlargest(5, 'Rank_Score')
-        filter_out = self.df[self.df['Erfuellte_Kriterien'] < 2]
-
-        print("🟢 KAUFEN (≥ 4 Kriterien erfüllt):")
-        if len(buy) > 0:
-            for idx, (i, row) in enumerate(buy.iterrows(), 1):
-                print(f"  {idx}. {row['Company'][:40]:40s} ({row['Symbol']:10s}) - Score: {row['Rank_Score']:.3f}")
-        else:
-            print("  (Keine Kandidaten)")
-
-        print("\n🟡 PRÜFEN (3 Kriterien + hohe Performance):")
-        if len(consider) > 0:
-            for idx, (i, row) in enumerate(consider.iterrows(), 1):
-                if idx <= 5:
-                    print(
-                        f"  {idx}. {row['Company'][:40]:40s} ({row['Symbol']:10s}) - Score: {row['Rank_Score']:.3f}, Performance: {row['Durchschn_Performance']:.2%}")
-        else:
-            print("  (Keine Kandidaten)")
-
-        print(f"\n🔴 AUSFILTERN (< 2 Kriterien):")
-        if len(filter_out) > 0:
-            names = ", ".join(filter_out['Company'].head(5).tolist())
-            remaining = len(filter_out) - 5
-            if remaining > 0:
-                print(f"  {names}, ... und {remaining} weitere")
-            else:
-                print(f"  {names}")
-
-        print(f"\n📊 GESAMT-STATISTIK:")
-        print(f"  • Qualifizierte Kandidaten (≥ 4/6): {len(self.df[self.df['Erfuellte_Kriterien'] >= 4])}")
-        print(f"  • Moderate Kandidaten (3/6): {len(self.df[self.df['Erfuellte_Kriterien'] == 3])}")
-        print(f"  • Zu filtern (< 3/6): {len(self.df[self.df['Erfuellte_Kriterien'] < 3])}")
+        top = self.candidates.nlargest(top_n, 'Rank_Score')
+        if top.empty:
+            print("  (Keine qualifizierten Kandidaten)")
+            return
+        print("Nach Sektor:")
+        print(top['Sektor'].fillna('Unbekannt').value_counts().to_string())
+        print("\nNach Industrie:")
+        print(top['Industrie'].fillna('Unbekannt').value_counts().head(10).to_string())
+        print("\n➡️  Portfolio mit Sektor-/Industrie-Obergrenzen und Puffer-Regel: python -m src.portfolio")
 
     def get_charts_data(self) -> Dict:
         """
@@ -208,6 +234,7 @@ class CompoundAnalyzer:
         (zur Verwendung mit create_chart tool)
         """
         top_12 = self.df.nlargest(12, 'Rank_Score')
+        top_10 = self.df.nlargest(10, 'Rank_Score')
 
         return {
             'top_12': {
@@ -217,27 +244,19 @@ class CompoundAnalyzer:
                 'quality': top_12['Quality'].tolist(),
             },
             'criteria_dist': {
-                'labels': ['4+ Kriterien', '3 Kriterien', '2 Kriterien', '1 Kriterium', '0 Kriterien'],
-                'values': [
-                    len(self.df[self.df['Erfuellte_Kriterien'] >= 4]),
-                    len(self.df[self.df['Erfuellte_Kriterien'] == 3]),
-                    len(self.df[self.df['Erfuellte_Kriterien'] == 2]),
-                    len(self.df[self.df['Erfuellte_Kriterien'] == 1]),
-                    len(self.df[self.df['Erfuellte_Kriterien'] == 0]),
-                ]
+                'labels': [f"{c}/{self.n_kriterien} Kriterien" for c in range(self.n_kriterien, -1, -1)],
+                'values': [int((self.df['Erfuellte_Kriterien'] == c).sum())
+                           for c in range(self.n_kriterien, -1, -1)],
             },
             'heatmap_top10': {
-                'companies': self.df.nlargest(10, 'Rank_Score')['Company'].tolist(),
+                'companies': top_10['Company'].tolist(),
                 'metrics': {
-                    'ROE': self.df.nlargest(10, 'Rank_Score')['ROE'].apply(lambda x: f"{x:.1%}").tolist(),
-                    'ROIC': self.df.nlargest(10, 'Rank_Score')['ROIC'].apply(lambda x: f"{x:.1%}").tolist(),
-                    'FCF_Margin': self.df.nlargest(10, 'Rank_Score')['FCF_Margin'].apply(lambda x: f"{x:.1%}").tolist(),
-                    'Revenue_Growth': self.df.nlargest(10, 'Rank_Score')['Revenue_Growth'].apply(
-                        lambda x: f"{x:.1%}").tolist(),
-                    'EPS_Growth': self.df.nlargest(10, 'Rank_Score')['EPS_Growth'].apply(lambda x: f"{x:.1%}").tolist(),
-                    'Debt_to_Equity': self.df.nlargest(10, 'Rank_Score')['Debt_to_Equity'].apply(
-                        lambda x: f"{x:.2f}").tolist(),
-                }
+                    kennzahl: top_10[kennzahl].apply(
+                        lambda x: "n/a" if x is None or pd.isna(x)
+                        else f"{x:.2f}" if kennzahl == 'Debt_to_Equity' else f"{x:.1%}"
+                    ).tolist()
+                    for kennzahl in KENNZAHLEN
+                },
             },
             'scatter': {
                 'companies': self.df['Company'].tolist(),
@@ -288,8 +307,8 @@ class CompoundAnalyzer:
 def main():
     """Hauptfunktion"""
 
-    # EINZIGE KONFIGURATION ERFORDERLICH:
-    json_file = "../compounder_analysis/results_20251112_162918.json"  # <- Ändere hier den Dateinamen
+    # Neueste Ergebnisdatei verwenden
+    json_file = find_latest_results_file()
 
     print("=" * 100)
     print("COMPOUNDER ANALYSE - VISUALISIERUNGS-SYSTEM")

@@ -8,12 +8,9 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 import pandas as pd
 import numpy as np
-import re
-from datetime import datetime
 from pathlib import Path
-from typing import cast
 
-from evaluate_statistics import CompoundAnalyzer
+from evaluate_statistics import CompoundAnalyzer, find_latest_results_file
 
 
 class ChartGenerator:
@@ -28,17 +25,32 @@ class ChartGenerator:
         """
         self.analyzer = analyzer
         self.df = analyzer.df
-        self.output_dir = Path("../charts")
+        self.n = analyzer.n_kriterien
+        self.output_dir = Path(__file__).resolve().parents[1] / "charts"
         self.output_dir.mkdir(exist_ok=True)
 
         # Matplotlib Einstellungen
         plt.style.use('seaborn-v0_8-darkgrid')
         sns.set_palette("husl")
 
+    def _criteria_color(self, criteria) -> str:
+        """Farbe nach Anzahl fehlender Kriterien"""
+        missing = self.n - int(criteria)
+        return ['#2ecc71', '#a3d977', '#f39c12', '#e67e22', '#e74c3c'][min(missing, 4)] if missing >= 0 else '#95a5a6'
+
+    def _qualification_line(self, ax) -> None:
+        """Horizontale Linie unterhalb der Mindestkriterien qualifizierter Kandidaten"""
+        candidates = self.analyzer.candidates
+        if len(candidates) and len(candidates) < len(self.df):
+            minimum = int(candidates['Erfuellte_Kriterien'].min())
+            ax.axhline(y=minimum - 0.5, color='red', linestyle='--', linewidth=2, alpha=0.5,
+                       label=f'Mindestkriterien ({minimum})')
+
     def _get_quality_colors(self, quality: str) -> str:
         """Gibt Farbe basierend auf Qualität zurück"""
         color_map = {
             'Exzellenter Compounder': '#2ecc71',  # Grün
+            'Starker Compounder': '#a3d977',  # Hellgrün
             'Guter Compounder': '#3498db',  # Blau
             'Moderater Compounder': '#f39c12',  # Orange
             'Schwacher Compounder': '#e74c3c',  # Rot
@@ -84,15 +96,14 @@ class ChartGenerator:
 
         # Formatierung
         ax.set_xlabel('Rank-Score', fontsize=12, fontweight='bold')
-        ax.set_ylabel('Erfüllte Kriterien (von 6)', fontsize=12, fontweight='bold')
-        ax.set_title('Rank-Score vs. Erfüllte Kriterien - Alle 40 Unternehmen',
+        ax.set_ylabel(f'Erfüllte Kriterien (von {self.n})', fontsize=12, fontweight='bold')
+        ax.set_title(f'Rank-Score vs. Erfüllte Kriterien - Alle {len(self.df)} Unternehmen',
                      fontsize=14, fontweight='bold', pad=20)
-        ax.set_xlim(-0.05, 0.6)
-        ax.set_ylim(-0.5, 4.5)
+        ax.set_xlim(-0.05, 1.05)
+        ax.set_ylim(-0.5, self.n + 0.5)
 
-        # Reference Line bei 4 Kriterien (Investment-Threshold)
-        ax.axhline(y=3.5, color='red', linestyle='--', linewidth=2, alpha=0.5,
-                   label='Investment Threshold (4 Kriterien)')
+        # Reference Line: Mindestkriterien für Portfolio-Kandidaten
+        self._qualification_line(ax)
 
         # Grid
         ax.grid(True, alpha=0.3)
@@ -124,14 +135,12 @@ class ChartGenerator:
         colors = []
         labels = []
 
-        color_map = {4: '#2ecc71', 3: '#f39c12', 2: '#e67e22', 1: '#e74c3c', 0: '#95a5a6'}
-
         for criteria in criteria_groups:
             group = self.df[self.df['Erfuellte_Kriterien'] == criteria]
             avg_scores.append(group['Rank_Score'].mean())
             counts.append(len(group))
-            colors.append(color_map.get(cast(int, criteria), '#95a5a6'))
-            labels.append(f"{criteria}/6 Kriterien")
+            colors.append(self._criteria_color(criteria))
+            labels.append(f"{criteria}/{self.n} Kriterien")
 
         # Bar Chart
         bars = ax.barh(labels, avg_scores, color=colors, edgecolor='black', linewidth=1.5)
@@ -147,7 +156,7 @@ class ChartGenerator:
         ax.set_xlabel('Durchschnittlicher Rank-Score', fontsize=12, fontweight='bold')
         ax.set_title('Durchschnittlicher Rank-Score pro Kriterien-Gruppe',
                      fontsize=14, fontweight='bold', pad=20)
-        ax.set_xlim(0, 0.6)
+        ax.set_xlim(0, 1.1)
         ax.grid(True, alpha=0.3, axis='x')
 
         plt.tight_layout()
@@ -170,7 +179,7 @@ class ChartGenerator:
 
         # Daten vorbereiten
         criteria_order = sorted(self.df['Erfuellte_Kriterien'].unique())
-        criteria_labels = [f"{c}/6" for c in criteria_order]
+        criteria_labels = [f"{c}/{self.n}" for c in criteria_order]
 
         data_to_plot = [self.df[self.df['Erfuellte_Kriterien'] == c]['Rank_Score'].values
                         for c in criteria_order]
@@ -180,9 +189,8 @@ class ChartGenerator:
                         notch=True, showmeans=True)
 
         # Färbe Boxes
-        color_map = {0: '#95a5a6', 1: '#e74c3c', 2: '#e67e22', 3: '#f39c12', 4: '#2ecc71'}
         for patch, criteria in zip(bp['boxes'], criteria_order):
-            patch.set_facecolor(color_map.get(cast(int, criteria), '#95a5a6'))
+            patch.set_facecolor(self._criteria_color(criteria))
             patch.set_alpha(0.7)
 
         # Formatierung
@@ -212,18 +220,18 @@ class ChartGenerator:
 
         # Histogram mit gestapeltem Kriterien-Filter
         criteria_order = sorted(self.df['Erfuellte_Kriterien'].unique(), reverse=True)
-        color_map = {4: '#2ecc71', 3: '#f39c12', 2: '#e67e22', 1: '#e74c3c', 0: '#95a5a6'}
 
         bottom = np.zeros(20)  # 20 Bins
 
         for criteria in criteria_order:
             subset = self.df[self.df['Erfuellte_Kriterien'] == criteria]
-            counts, bins = np.histogram(subset['Rank_Score'], bins=20, range=(0, 0.6))
+            counts, bins = np.histogram(subset['Rank_Score'], bins=20, range=(0, 1))
 
-            ax.bar(bins[:-1], counts, width=np.diff(bins),
-                   label=f"{criteria}/6 Kriterien",
-                   color=color_map.get(cast(int, criteria), '#95a5a6'),
+            ax.bar(bins[:-1], counts, width=np.diff(bins), bottom=bottom, align='edge',
+                   label=f"{criteria}/{self.n} Kriterien",
+                   color=self._criteria_color(criteria),
                    alpha=0.7, edgecolor='black', linewidth=0.5)
+            bottom += counts
 
         # Formatierung
         ax.set_xlabel('Rank-Score', fontsize=12, fontweight='bold')
@@ -285,8 +293,8 @@ class ChartGenerator:
         ax.set_ylabel('Erfüllte Kriterien', fontsize=12, fontweight='bold')
         ax.set_title('Bubble Chart: Score, Kriterien & Performance',
                      fontsize=14, fontweight='bold', pad=20)
-        ax.set_xlim(-0.05, 0.6)
-        ax.set_ylim(-0.5, 4.5)
+        ax.set_xlim(-0.05, 1.05)
+        ax.set_ylim(-0.5, self.n + 0.5)
         ax.grid(True, alpha=0.3)
         ax.legend(loc='lower right', fontsize=10)
 
@@ -320,38 +328,21 @@ class ChartGenerator:
         """
         Erstellt Heatmap: Welche Kriterien erfüllt sind
         """
-        # Hole Roh-Daten
-        top_companies = self.analyzer.df.nlargest(top_n, 'Rank_Score')
+        # Hole Roh-Daten (nur Portfolio-Kandidaten)
+        top_companies = self.analyzer.candidates.nlargest(top_n, 'Rank_Score')
 
-        # Erstelle Matrix aus erfuellte_kriterien
-        heatmap_data = []
-        companies: list[str] = []
-
-        for idx, row in top_companies.iterrows():
-            companies.append(row['Symbol'])
-            # Berechne erfüllte Kriterien
-            roe_ok = 1 if row['ROE'] >= 0.15 else 0
-            roic_ok = 1 if row['ROIC'] >= 0.16 else 0
-            fcf_ok = 1 if row['FCF_Margin'] >= 0.10 else 0
-            rev_ok = 1 if row['Revenue_Growth'] >= 0.08 else 0
-            eps_ok = 1 if row['EPS_Growth'] >= 0.10 else 0
-            de_ok = 1 if row['Debt_to_Equity'] <= 0.8 else 0
-
-            heatmap_data.append([roe_ok, roic_ok, fcf_ok, rev_ok, eps_ok, de_ok])
-
-        # Erstelle DataFrame für Heatmap
-        criterion_columns: list[str] = [
-            'ROE\n(≥15%)', 'ROIC\n(≥16%)', 'FCF-M\n(≥10%)',
-            'RevG\n(≥8%)', 'EPSG\n(≥10%)', 'D/E\n(≤0.8)'
-        ]
+        # Matrix direkt aus den gespeicherten erfuellt_kriterien
+        criterion_columns: list[str] = [k.replace('_min', '').replace('_ok', '').replace('_', '\n')
+                                        for k in self.analyzer.criteria_names]
         heatmap_df = pd.DataFrame(
-            heatmap_data,
-            index=pd.Index(companies),
+            top_companies[[f"K_{k}" for k in self.analyzer.criteria_names]]
+            .fillna(False).astype(int).values,
+            index=pd.Index(top_companies['Symbol'].tolist()),
             columns=pd.Index(criterion_columns)
         )
 
         # Erstelle Heatmap
-        fig, ax = plt.subplots(figsize=(10, top_n * 0.4))
+        fig, ax = plt.subplots(figsize=(11, max(3.0, len(heatmap_df) * 0.4)))
 
         sns.heatmap(heatmap_df, annot=True, fmt='d', cmap='RdYlGn',
                     cbar_kws={'label': 'Erfüllt (1) / Nicht erfüllt (0)'},
@@ -394,25 +385,6 @@ class ChartGenerator:
         return charts
 
 
-def find_latest_results_file() -> Path:
-    """Findet die neueste Datei im Schema results_YYYYMMDD_HHMMSS.json."""
-    results_dir = Path(__file__).resolve().parents[1] / "compounder_analysis"
-    filename_pattern = re.compile(r"^results_(\d{8}_\d{6})\.json$")
-    matching_files = []
-
-    for path in results_dir.glob("results_*.json"):
-        match = filename_pattern.fullmatch(path.name)
-        if match:
-            timestamp = datetime.strptime(match.group(1), "%Y%m%d_%H%M%S")
-            matching_files.append((timestamp, path))
-
-    if not matching_files:
-        raise FileNotFoundError(
-            f"Keine Ergebnisdatei im Format results_YYYYMMDD_HHMMSS.json "
-            f"gefunden in: {results_dir}"
-        )
-
-    return max(matching_files, key=lambda item: item[0])[1]
 
 
 def main():

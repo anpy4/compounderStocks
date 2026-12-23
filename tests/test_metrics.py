@@ -8,6 +8,8 @@ import pytest
 from src.metrics.debt_to_equity import DebtToEquityCalculator
 from src.metrics.eps_growth import EpsGrowthCalculator
 from src.metrics.fcf import FCFMarginCalculator
+from src.metrics.fcf_yield import FCFYieldCalculator
+from src.metrics.metrics import normalize_currency
 from src.metrics.revenue_growth import RevenueGrowthCalculator
 from src.metrics.roe import ROECalculator
 from src.metrics.roic import ROICCalculator
@@ -52,6 +54,7 @@ CALCULATORS = [
     RevenueGrowthCalculator,
     EpsGrowthCalculator,
     DebtToEquityCalculator,
+    FCFYieldCalculator,
 ]
 
 
@@ -251,10 +254,24 @@ def test_fcf_margin_rejects_mismatched_years():
     assert_unavailable(FCFMarginCalculator(), company)
 
 
-@pytest.mark.parametrize("row, calculator", [("Total Revenue", RevenueGrowthCalculator), ("Diluted EPS", EpsGrowthCalculator)])
-def test_growth_is_arithmetic_mean_of_year_on_year_rates_not_cagr(row, calculator):
+def test_revenue_growth_is_cagr_not_arithmetic_mean():
     # +50% followed by -20%: arithmetic mean 15%, CAGR sqrt(1.2)-1 ~= 9.54%.
-    assert_metric(calculator(), ticker(financials={row: [120, 150, 100]}), 0.15, "Stark")
+    assert_metric(RevenueGrowthCalculator(), ticker(financials={"Total Revenue": [120, 150, 100]}),
+                  1.2 ** 0.5 - 1, "Gut")
+
+
+def test_revenue_cagr_spans_the_whole_unbroken_run():
+    assert_metric(RevenueGrowthCalculator(), ticker(financials={"Total Revenue": [133.1, 121, 110, 100]}), 0.1)
+
+
+def test_eps_growth_is_median_of_year_on_year_rates():
+    # Two rates (+50%, -20%): median equals their mean, 15%.
+    assert_metric(EpsGrowthCalculator(), ticker(financials={"Diluted EPS": [120, 150, 100]}), 0.15, "Stark")
+
+
+def test_eps_median_is_not_dominated_by_a_single_recovery_year():
+    # Rates: +300% (recovery), +11.1%, +5.9% -> median 11.1%, arithmetic mean ~106%.
+    assert_metric(EpsGrowthCalculator(), ticker(financials={"Diluted EPS": [4.0, 1.0, 0.9, 0.85]}), 1 / 0.9 - 1)
 
 
 @pytest.mark.parametrize("row, calculator", [("Total Revenue", RevenueGrowthCalculator), ("Diluted EPS", EpsGrowthCalculator)])
@@ -448,6 +465,7 @@ def test_roic_requires_matching_statement_dates():
     (FCFMarginCalculator, "FCF_Marge_min", "FCF_Marge_stark", "Schwach", "Gut", "Stark"),
     (RevenueGrowthCalculator, "Umsatzwachstum_min", "Umsatzwachstum_stark", "Schwach", "Gut", "Stark"),
     (EpsGrowthCalculator, "EPS_Wachstum_min", "EPS_Wachstum_stark", "Schwach", "Gut", "Stark"),
+    (FCFYieldCalculator, "FCF_Yield_min", "FCF_Yield_gut", "Teuer", "Fair", "Günstig"),
 ])
 def test_classification_boundaries_are_inclusive_and_ordered(calculator, minimum_key, strong_key, low, middle, high):
     minimum, strong = SCHWELLENWERTE[minimum_key], SCHWELLENWERTE[strong_key]
@@ -467,4 +485,86 @@ def test_debt_classification_has_reachable_ordered_bands():
     assert metric.classify(conservative + 1e-9) == "Konservativ"
     assert metric.classify(maximum) == "Konservativ"
     assert metric.classify(maximum + 1e-9) == "Hoch verschuldet"
+
+
+def no_fx(source, target):
+    raise AssertionError(f"No conversion expected ({source}->{target})")
+
+
+def market(market_cap=1000, currency="EUR", financial_currency="EUR"):
+    return {"marketCap": market_cap, "currency": currency, "financialCurrency": financial_currency}
+
+
+def test_fcf_yield_same_currency_needs_no_conversion():
+    company = ticker(info=market(), cashflow={"Free Cash Flow": [50, 10]})
+    assert_metric(FCFYieldCalculator(no_fx), company, 0.05, "Günstig")
+
+
+def test_fcf_yield_converts_reporting_into_trading_currency():
+    calls = []
+
+    def fx(source, target):
+        calls.append((source, target))
+        return 0.9
+
+    # NVD.F-like: statements in USD, Frankfurt quote and market cap in EUR.
+    company = ticker(info=market(financial_currency="USD"), cashflow={"Free Cash Flow": [50]})
+    assert_metric(FCFYieldCalculator(fx), company, 0.045, "Fair")
+    assert calls == [("USD", "EUR")]
+
+
+def test_fcf_yield_treats_pence_quotes_as_pounds():
+    # Yahoo quotes LSE prices in GBp but reports market cap in GBP.
+    company = ticker(info=market(currency="GBp", financial_currency="GBP"), cashflow={"Free Cash Flow": [20]})
+    assert_metric(FCFYieldCalculator(no_fx), company, 0.02, "Teuer")
+
+
+def test_fcf_yield_uses_ocf_minus_capex_fallback_and_preserves_negative_fcf():
+    assert_metric(FCFYieldCalculator(no_fx), ticker(
+        info=market(), cashflow={"Operating Cash Flow": [100], "Capital Expenditure": [-30]},
+    ), 0.07)
+    assert_metric(FCFYieldCalculator(no_fx), ticker(
+        info=market(), cashflow={"Free Cash Flow": [-20]},
+    ), -0.02, "Teuer")
+
+
+@pytest.mark.parametrize("market_cap", [None, 0, -1, float("nan"), float("inf"), "invalid"])
+def test_fcf_yield_requires_positive_market_cap(market_cap):
+    assert_unavailable(FCFYieldCalculator(no_fx), ticker(
+        info=market(market_cap=market_cap), cashflow={"Free Cash Flow": [50]},
+    ))
+
+
+@pytest.mark.parametrize("currency, financial_currency", [(None, "EUR"), ("EUR", None), ("", "EUR")])
+def test_fcf_yield_requires_known_currencies(currency, financial_currency):
+    assert_unavailable(FCFYieldCalculator(no_fx), ticker(
+        info=market(currency=currency, financial_currency=financial_currency),
+        cashflow={"Free Cash Flow": [50]},
+    ))
+
+
+@pytest.mark.parametrize("rate", [None, 0, -1, float("nan")])
+def test_fcf_yield_unavailable_without_valid_exchange_rate(rate):
+    assert_unavailable(FCFYieldCalculator(lambda source, target: rate), ticker(
+        info=market(financial_currency="USD"), cashflow={"Free Cash Flow": [50]},
+    ))
+
+
+def test_fcf_yield_info_failure_returns_reason():
+    class Company:
+        cashflow = statement({"Free Cash Flow": [50]})
+
+        @property
+        def info(self):
+            raise RuntimeError("Info endpoint unavailable")
+
+    assert_unavailable(FCFYieldCalculator(no_fx), Company())
+
+
+@pytest.mark.parametrize("code, expected", [
+    ("EUR", "EUR"), ("usd", "USD"), ("GBp", "GBP"), ("GBX", "GBP"), ("ZAc", "ZAR"), ("ILA", "ILS"),
+    (None, None), ("", None), ("  ", None), (5, None),
+])
+def test_currency_codes_are_normalized_to_main_units(code, expected):
+    assert normalize_currency(code) == expected
 

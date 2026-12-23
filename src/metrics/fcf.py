@@ -1,6 +1,6 @@
 from typing import Tuple, Optional
 from src.thresholds import SCHWELLENWERTE
-from src.metrics.metrics import MetricCalculator, finite_number, statement_value
+from src.metrics.metrics import MetricCalculator, finite_number, free_cash_flow, statement_value
 
 class FCFMarginCalculator(MetricCalculator):
     def calculate(self, ticker) -> Tuple[Optional[float], str]:
@@ -14,14 +14,9 @@ class FCFMarginCalculator(MetricCalculator):
             period = max(financials.columns)
             if period not in cashflow.columns:
                 return None, "Keine übereinstimmenden Berichtsperioden"
-            fcf = statement_value(cashflow, ['Free Cash Flow'], period)
+            fcf = free_cash_flow(cashflow, period)
             if fcf is None:
-                ocf = statement_value(cashflow, ['Operating Cash Flow'], period)
-                capex = statement_value(cashflow, ['Capital Expenditure'], period)
-                if ocf is None or capex is None:
-                    return None, "Free Cash Flow nicht berechenbar"
-                # Providers report investment outflows either signed or unsigned.
-                fcf = ocf - abs(capex)
+                return None, "Free Cash Flow nicht berechenbar"
 
             revenue = statement_value(financials, ['Total Revenue', 'Revenue'], period)
             if revenue is None or revenue <= 0:

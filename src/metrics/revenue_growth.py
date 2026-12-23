@@ -1,10 +1,10 @@
 from typing import Tuple, Optional
 from src.thresholds import SCHWELLENWERTE
-from src.metrics.metrics import MetricCalculator, average_annual_growth
+from src.metrics.metrics import MetricCalculator, cagr_growth
 
 class RevenueGrowthCalculator(MetricCalculator):
     def calculate(self, ticker) -> Tuple[Optional[float], str]:
-        """Arithmetic mean of historical annual revenue growth, not CAGR."""
+        """Compound annual revenue growth (CAGR) over the latest unbroken annual run."""
         try:
             financials = ticker.financials
 
@@ -13,7 +13,7 @@ class RevenueGrowthCalculator(MetricCalculator):
 
             for label in ['Total Revenue', 'Revenue']:
                 if label in financials.index:
-                    growth = average_annual_growth(financials.loc[label])
+                    growth = cagr_growth(financials.loc[label])
                     if growth is not None:
                         return growth, self.classify(growth)
             return None, "Umsatzwachstum aus gültigen Jahresperioden nicht berechenbar"
