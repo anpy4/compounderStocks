@@ -60,14 +60,43 @@ def test_main_analyzes_ticker_mapping_and_uses_default_output(tmp_path, monkeypa
     analyze = Mock(return_value=results)
     output_path = tmp_path / "results.json"
     store = Mock(return_value=output_path)
+    build = Mock()
     monkeypatch.setattr(main_module, "extract_all_tickers", lambda: tickers)
     monkeypatch.setattr(main_module, "analyze_batch", analyze)
     monkeypatch.setattr(main_module, "_store_results_to_json", store)
+    monkeypatch.setattr(main_module, "build_portfolio", build)
     monkeypatch.chdir(tmp_path)
 
     main_module.main()
 
     analyze.assert_called_once_with(tickers)
     store.assert_called_once_with(results, main_module.DEFAULT_RESULTS_PREFIX)
+    build.assert_called_once_with(results)
     assert str(output_path) in capsys.readouterr().out
+
+
+def _qualified(symbol, score, sector="Technology", industry="Software - Application"):
+    return {
+        "symbol": symbol,
+        "stammdaten": {"sector": sector, "industry": industry},
+        "gesamtbewertung": {"qualifiziert": True, "rank_score": score},
+    }
+
+
+def test_build_portfolio_uses_holdings_and_saves_with_portfolio_prefix(tmp_path, monkeypatch):
+    holdings_file = tmp_path / "holdings.json"
+    holdings_file.write_text(json.dumps({"positionen": ["bbb"]}), encoding="utf-8")
+    results = {"A": _qualified("AAA", 0.9), "B": _qualified("BBB", 0.8)}
+    store = Mock(return_value=tmp_path / "portfolio.json")
+    monkeypatch.setattr(main_module, "_store_results_to_json", store)
+
+    output = main_module.build_portfolio(results, holdings_file)
+
+    assert output == tmp_path / "portfolio.json"
+    portfolio, prefix = store.call_args.args
+    assert prefix == main_module.DEFAULT_PORTFOLIO_PREFIX
+    assert portfolio["bestand"] == ["bbb"]
+    assert portfolio["erstellt"] == "2026-10-24T23:19:03"
+    assert {p["name"]: p["aktion"] for p in portfolio["portfolio"]} == {"A": "kaufen", "B": "halten"}
+
 

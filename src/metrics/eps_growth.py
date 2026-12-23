@@ -1,14 +1,15 @@
 from typing import Tuple, Optional
 import pandas as pd
 from src.thresholds import SCHWELLENWERTE
-from src.metrics.metrics import MetricCalculator, average_annual_growth, statement_value
+from src.metrics.metrics import MetricCalculator, median_annual_growth, statement_value
 
 
 class EpsGrowthCalculator(MetricCalculator):
 
     def calculate(self, ticker) -> Tuple[Optional[float], str]:
-        """Historical annual EPS growth, preferring diluted over basic EPS.
+        """Median historical annual EPS growth, preferring diluted over basic EPS.
 
+        The median is robust against a single recovery year from a weak base.
         Profit growth alone ignores dilution; analyst estimates are not history.
         Reconstruct EPS only with common-shareholder income and average shares.
         """
@@ -22,7 +23,7 @@ class EpsGrowthCalculator(MetricCalculator):
                 ('Basic EPS', 'Basic Average Shares'),
             ]:
                 if eps_label in financials.index:
-                    growth = average_annual_growth(financials.loc[eps_label], allow_losses=True)
+                    growth = median_annual_growth(financials.loc[eps_label], allow_losses=True)
                     if growth is not None:
                         return growth, self.classify(growth)
 
@@ -35,7 +36,7 @@ class EpsGrowthCalculator(MetricCalculator):
                         if income is not None and shares is not None and shares > 0
                         else float('nan')
                     )
-                growth = average_annual_growth(pd.Series(earnings), allow_losses=True)
+                growth = median_annual_growth(pd.Series(earnings), allow_losses=True)
                 if growth is not None:
                     return growth, self.classify(growth)
             return None, "Historisches EPS-Wachstum nicht berechenbar"
