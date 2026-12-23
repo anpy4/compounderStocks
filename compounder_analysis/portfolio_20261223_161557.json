@@ -1,0 +1,143 @@
+{
+    "parameter": {
+        "anzahl": 10,
+        "max_pro_sektor": 3,
+        "max_pro_industrie": 2,
+        "halte_rang": 25
+    },
+    "qualifizierte_kandidaten": 75,
+    "portfolio": [
+        {
+            "name": "Micron Technology",
+            "symbol": "MU",
+            "rang": 1,
+            "score": 0.9145327525437192,
+            "sektor": "Technology",
+            "industrie": "Semiconductors",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Pinduoduo",
+            "symbol": "PDD",
+            "rang": 2,
+            "score": 0.9030865100611739,
+            "sektor": "Consumer Cyclical",
+            "industrie": "Internet Retail",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Evolution AB",
+            "symbol": "EVO.ST",
+            "rang": 3,
+            "score": 0.8566526432206328,
+            "sektor": "Consumer Cyclical",
+            "industrie": "Gambling",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Adobe Inc.",
+            "symbol": "ADBE",
+            "rang": 4,
+            "score": 0.8508608393668711,
+            "sektor": "Technology",
+            "industrie": "Software - Application",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Siemens Energy",
+            "symbol": "ENR.F",
+            "rang": 5,
+            "score": 0.8411967760298098,
+            "sektor": "Industrials",
+            "industrie": "Specialty Industrial Machinery",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Intuit",
+            "symbol": "INTU",
+            "rang": 6,
+            "score": 0.8312174569678933,
+            "sektor": "Technology",
+            "industrie": "Software - Application",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Wärtsilä",
+            "symbol": "WRT1V.HE",
+            "rang": 7,
+            "score": 0.8297529344380812,
+            "sektor": "Industrials",
+            "industrie": "Specialty Industrial Machinery",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Mercado Libre",
+            "symbol": "MELI",
+            "rang": 8,
+            "score": 0.8271683519330588,
+            "sektor": "Consumer Cyclical",
+            "industrie": "Internet Retail",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Rightmove",
+            "symbol": "RMV.L",
+            "rang": 10,
+            "score": 0.8106386945548181,
+            "sektor": "Communication Services",
+            "industrie": "Internet Content & Information",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Autotrader Group",  # check
+            "symbol": "AUTO.L",
+            "rang": 11,
+            "score": 0.7820303610401039,
+            "sektor": "Communication Services",
+            "industrie": "Internet Content & Information",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        }
+    ],
+    "verkaufen": [],
+    "uebersprungen": [
+        {
+            "name": "Nvidia",
+            "symbol": "NVDA",
+            "rang": 9,
+            "score": 0.8188072899571781,
+            "sektor": "Technology",
+            "industrie": "Semiconductors",
+            "aktion": "übersprungen",
+            "grund": "Obergrenze: Technology / Semiconductors"
+        }
+    ],
+    "sektoren": {
+        "Technology": 3,
+        "Consumer Cyclical": 3,
+        "Industrials": 2,
+        "Communication Services": 2
+    },
+    "hinweise": [],
+    "erstellt": "2026-12-23T16:15:57",
+    "bestand": []
+}

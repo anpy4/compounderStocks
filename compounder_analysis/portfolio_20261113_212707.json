@@ -1,0 +1,153 @@
+{
+    "parameter": {
+        "anzahl": 10,
+        "max_pro_sektor": 3,
+        "max_pro_industrie": 2,
+        "halte_rang": 25
+    },
+    "qualifizierte_kandidaten": 82,
+    "portfolio": [
+        {
+            "name": "Micron Technology",
+            "symbol": "MU",
+            "rang": 1,
+            "score": 0.9160491686628449,
+            "sektor": "Technology",
+            "industrie": "Semiconductors",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Pinduoduo",
+            "symbol": "PDD",
+            "rang": 2,
+            "score": 0.9072598475080677,
+            "sektor": "Consumer Cyclical",
+            "industrie": "Internet Retail",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Evolution AB",
+            "symbol": "EVO.ST",
+            "rang": 3,
+            "score": 0.8582426881098041,
+            "sektor": "Consumer Cyclical",
+            "industrie": "Gambling",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Adobe Inc.",
+            "symbol": "ADBE",
+            "rang": 4,
+            "score": 0.8427388103662036,
+            "sektor": "Technology",
+            "industrie": "Software - Application",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Wärtsilä",
+            "symbol": "WRT1V.HE",
+            "rang": 5,
+            "score": 0.8343181741230838,
+            "sektor": "Industrials",
+            "industrie": "Specialty Industrial Machinery",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Mercado Libre",
+            "symbol": "MELI",
+            "rang": 6,
+            "score": 0.8271864213010136,
+            "sektor": "Consumer Cyclical",
+            "industrie": "Internet Retail",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Intuit",
+            "symbol": "INTU",
+            "rang": 7,
+            "score": 0.8210442962182751,
+            "sektor": "Technology",
+            "industrie": "Software - Application",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Siemens Energy",
+            "symbol": "ENR.F",
+            "rang": 8,
+            "score": 0.8156914083913309,
+            "sektor": "Industrials",
+            "industrie": "Specialty Industrial Machinery",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Rightmove",
+            "symbol": "RMV.L",
+            "rang": 9,
+            "score": 0.8034044047297754,
+            "sektor": "Communication Services",
+            "industrie": "Internet Content & Information",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        },
+        {
+            "name": "Airtel Africa",
+            "symbol": "AAF.L",
+            "rang": 12,
+            "score": 0.7742849246549719,
+            "sektor": "Communication Services",
+            "industrie": "Telecom Services",
+            "aktion": "kaufen",
+            "grund": null,
+            "gewicht": 0.1
+        }
+    ],
+    "verkaufen": [],
+    "uebersprungen": [
+        {
+            "name": "Nvidia",
+            "symbol": "NVDA",
+            "rang": 10,
+            "score": 0.8015605980741993,
+            "sektor": "Technology",
+            "industrie": "Semiconductors",
+            "aktion": "übersprungen",
+            "grund": "Obergrenze: Technology / Semiconductors"
+        },
+        {
+            "name": "Western Digital",
+            "symbol": "WDC",
+            "rang": 11,
+            "score": 0.7935843359919105,
+            "sektor": "Technology",
+            "industrie": "Computer Hardware",
+            "aktion": "übersprungen",
+            "grund": "Obergrenze: Technology / Computer Hardware"
+        }
+    ],
+    "sektoren": {
+        "Technology": 3,
+        "Consumer Cyclical": 3,
+        "Industrials": 2,
+        "Communication Services": 2
+    },
+    "hinweise": [],
+    "erstellt": "2026-11-13T21:27:07",
+    "bestand": []
+}
